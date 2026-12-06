@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -92,3 +92,16 @@ jobs:
             android/app/build/outputs/apk/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish APK as a public GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          checksums="android/app/build/outputs/apk/release/SHA256SUMS.txt"
+          tag="android-apk-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" "$apk" "$checksums" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Nuvem Launcher Android APK (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Signed Android launcher APK built from the isolated android-apk branch. The signing key is generated temporarily for this build and is not retained; this APK is not suitable for seamless in-place upgrades from a different build."
