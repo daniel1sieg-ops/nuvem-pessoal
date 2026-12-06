@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         Constraints c=new Constraints.Builder().setRequiredNetworkType(prefs.getBoolean(BackupPrefs.WIFI_ONLY,true)?NetworkType.UNMETERED:NetworkType.CONNECTED).build();
         WorkManager w=WorkManager.getInstance(this);
         if(periodicToo)w.enqueueUniquePeriodicWork(PERIODIC,ExistingPeriodicWorkPolicy.UPDATE,
-                new PeriodicWorkRequest.Builder(DriveBackupWorker.class,6,TimeUnit.HOURS).setConstraints(c).build());
+                new PeriodicWorkRequest.Builder(DriveBackupWorker.class,1,TimeUnit.HOURS).setConstraints(c).build());
         w.enqueueUniqueWork(NOW,ExistingWorkPolicy.KEEP,new OneTimeWorkRequest.Builder(DriveBackupWorker.class).setConstraints(c).build());
     }
     private void refresh(){if(status==null||prefs==null)return;boolean on=active();toggle.setText(on?"Desativar backup automático":"Ativar backup automático");
