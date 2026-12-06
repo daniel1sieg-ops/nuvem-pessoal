@@ -48,13 +48,13 @@ final class DriveApiClient {
             metadata.put("mimeType", mime);
             metadata.put("parents", new JSONArray().put(folderId));
             try (OutputStream out = connection.getOutputStream()) {
-                write(out, "--" + boundary + "\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n");
+                write(out, "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
                 out.write(metadata.toString().getBytes(StandardCharsets.UTF_8));
-                write(out, "\\r\\n--" + boundary + "\\r\\nContent-Type: " + mime + "\\r\\n\\r\\n");
+                write(out, "\r\n--" + boundary + "\r\nContent-Type: " + mime + "\r\n\r\n");
                 byte[] buffer = new byte[64 * 1024];
                 int n;
                 while ((n = source.read(buffer)) != -1) out.write(buffer, 0, n);
-                write(out, "\\r\\n--" + boundary + "--");
+                write(out, "\r\n--" + boundary + "--");
             }
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300) throw new DriveApiException(code);
