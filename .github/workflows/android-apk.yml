@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
   build:
@@ -38,45 +37,27 @@ jobs:
           packages: "platform-tools"
 
       - name: Install Android 35 platform and build tools
-        id: install_sdk
-        continue-on-error: true
         shell: bash
         run: |
           set +e
           set +o pipefail
           yes | sdkmanager --licenses > "$RUNNER_TEMP/sdk-licenses.log" 2>&1
-          license_result=$?
-          echo "licenses_exit_code=$license_result" >> "$GITHUB_OUTPUT"
-          if [[ "$license_result" -ne 0 ]]; then
-            exit "$license_result"
-          fi
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" > "$RUNNER_TEMP/sdk-install.log" 2>&1
           result=$?
-          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
-          exit "$result"
+          set -o pipefail
+          if [[ "$result" -ne 0 ]]; then exit "$result"; fi
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Add the existing website app icon to build resources
-        id: fetch_icon
-        if: steps.install_sdk.outcome == 'success'
-        continue-on-error: true
+      - name: Add existing website app icon to build resources
         shell: bash
         run: |
-          set +e
           mkdir -p android/app/src/main/res/drawable-nodpi
-          curl --fail --location --retry 3 --silent --show-error \
-            https://daniel1sieg-ops.github.io/nuvem-pessoal/icone-512.png \
-            --output android/app/src/main/res/drawable-nodpi/ic_launcher.png > "$RUNNER_TEMP/icon-fetch.log" 2>&1
-          result=$?
-          if [[ "$result" -eq 0 ]] && [[ ! -s android/app/src/main/res/drawable-nodpi/ic_launcher.png ]]; then
-            echo "Expected app icon file is empty." >> "$RUNNER_TEMP/icon-fetch.log"
-            result=1
-          fi
-          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
-          exit "$result"
+          curl --fail --location --retry 3 --silent --show-error \\
+            https://daniel1sieg-ops.github.io/nuvem-pessoal/icone-512.png \\
+            --output android/app/src/main/res/drawable-nodpi/ic_launcher.png
+          test -s android/app/src/main/res/drawable-nodpi/ic_launcher.png
 
       - name: Run unit tests and assemble debug APK (no upload)
         id: gradle_build
-        if: steps.install_sdk.outcome == 'success' && steps.fetch_icon.outcome == 'success'
         continue-on-error: true
         working-directory: android
         shell: bash
@@ -85,6 +66,7 @@ jobs:
           gradle --no-daemon --console=plain testDebugUnitTest assembleDebug > "$RUNNER_TEMP/gradle-ci.log" 2>&1
           result=$?
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/gradle-ci.log"
           exit "$result"
 
       - name: Verify local debug APK signature (not published)
@@ -100,133 +82,73 @@ jobs:
           test -x "$signer"
           "$signer" verify --verbose "$apk"
 
-      - name: Write redacted public job summary
+      - name: Publish sanitized compiler errors as public job annotations
         if: always()
-        env:
-          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
-          SDK_EXIT: ${{ steps.install_sdk.outputs.exit_code }}
-          SDK_LICENSE_EXIT: ${{ steps.install_sdk.outputs.licenses_exit_code }}
-          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
-          ICON_EXIT: ${{ steps.fetch_icon.outputs.exit_code }}
-          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
-          GRADLE_EXIT: ${{ steps.gradle_build.outputs.exit_code }}
-          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
-          HEAD_SHA: ${{ github.sha }}
-          SUMMARY_FILE: ${{ runner.temp }}/public-ci-summary.md
-        run: |
-          python3 - <<'PY'
-          import html, os, pathlib, re
-          temp = pathlib.Path(os.environ.get('RUNNER_TEMP', '/tmp'))
-          summary = pathlib.Path(os.environ['GITHUB_STEP_SUMMARY'])
-          sdk = os.environ.get('SDK_OUTCOME', 'unknown')
-          icon = os.environ.get('ICON_OUTCOME', 'unknown')
-          build = os.environ.get('GRADLE_OUTCOME', 'unknown')
-          verify = os.environ.get('VERIFY_OUTCOME', 'unknown')
-          sha = os.environ.get('HEAD_SHA', '')[:12]
-          lines = [
-              '## Android CI result', '',
-              f'- Commit: `{sha}`',
-              f'- Android SDK install: **{sdk}** (license exit `{os.environ.get("SDK_LICENSE_EXIT", "not-run")}`, package exit `{os.environ.get("SDK_EXIT", "not-run")}`)',
-              f'- App icon fetch: **{icon}** (exit `{os.environ.get("ICON_EXIT", "not-run")}`)',
-              f'- Unit tests + debug build: **{build}** (exit `{os.environ.get("GRADLE_EXIT", "not-run")}`)',
-              f'- Local APK signature verification: **{verify}**',
-              '- APK files are not uploaded or published by this workflow.',
-              '- OAuth/Google Drive behavior and installation on a physical Android device are not tested here.',
-          ]
-          sources = []
-          if sdk == 'failure':
-              sources += [('SDK license acceptance', temp / 'sdk-licenses.log'), ('Android SDK installation', temp / 'sdk-install.log')]
-          if icon == 'failure':
-              sources += [('Website icon fetch', temp / 'icon-fetch.log')]
-          if build == 'failure':
-              sources += [('Gradle build/tests', temp / 'gradle-ci.log')]
-          if sources:
-              lines += ['', '### Selected diagnostics (allowlisted and redacted)']
-              pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?|(?:Warning|Error): .*|Manifest merger .*|(?:ERROR|AAPT): .*|.*AndroidManifest\.xml:\d+:.*|.*uses-sdk.*|.*minSdkVersion.*|.*android:exported.*|.*attribute .* (?:also present|required).*|.*No matching client found.*|curl: .*|Could not .*|Failed to .*|Exception in thread .*|\[.*\] (?:Failed|Error|Warning): .*)')
-              redact = [
-                  (re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+'), r'\1[REDACTED]'),
-                  (re.compile(r'(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+'), r'\1[REDACTED]'),
-                  (re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'), '[REDACTED]'),
-                  (re.compile(r'AIza[0-9A-Za-z_-]{30,}'), '[REDACTED]'),
-                  (re.compile(r'AKIA[0-9A-Z]{16}'), '[REDACTED]'),
-                  (re.compile(r'([?&](?:token|key|password|client_secret)=)[^&\s]+', re.I), r'\1[REDACTED]'),
-                  (re.compile(r'(https?://)[^/@\s]+:[^/@\s]+@'), r'\1[REDACTED]@'),
-              ]
-              count = 0
-              for label, path in sources:
-                  if not path.is_file():
-                      continue
-                  for raw in path.read_text(errors='replace').splitlines():
-                      if pattern.search(raw):
-                          item = raw[:500]
-                          for rx, replacement in redact:
-                              item = rx.sub(replacement, item)
-                          lines.append(f'<pre>{html.escape(label + ": " + item)}</pre>')
-                          count += 1
-                          if count >= 30:
-                              break
-                  if count >= 30:
-                      break
-              if not count:
-                  lines.append('No allowlisted diagnostics found in captured setup/build output.')
-          elif sdk != 'success' or icon != 'success' or build != 'success':
-              lines += ['', 'The job stopped before a captured setup/build log was available.']
-          content = '\n'.join(lines) + '\n'
-          with summary.open('a', encoding='utf-8') as out:
-              out.write(content)
-          pathlib.Path(os.environ['SUMMARY_FILE']).write_text(content, encoding='utf-8')
-          PY
-
-      - name: Publish sanitized diagnostics as a public check
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SUMMARY_FILE: ${{ runner.temp }}/public-ci-summary.md
-          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
-          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
-          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
-          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
-          HEAD_SHA: ${{ github.sha }}
-          REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import datetime, json, os, pathlib
-          statuses = [os.environ.get(name, 'unknown') for name in ('SDK_OUTCOME', 'ICON_OUTCOME', 'GRADLE_OUTCOME', 'VERIFY_OUTCOME')]
-          passed = all(status == 'success' for status in statuses)
-          summary_path = pathlib.Path(os.environ['SUMMARY_FILE'])
-          summary = summary_path.read_text(encoding='utf-8') if summary_path.is_file() else 'Sanitized CI summary was unavailable.'
-          payload = {
-              'name': 'Android CI sanitized diagnostics',
-              'head_sha': os.environ['HEAD_SHA'],
-              'status': 'completed',
-              'conclusion': 'success' if passed else 'failure',
-              'completed_at': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
-              'output': {
-                  'title': 'Android build and tests passed' if passed else 'Android build or tests failed',
-                  'summary': summary[:60000],
-              },
-          }
-          pathlib.Path(os.environ['RUNNER_TEMP'], 'check-run.json').write_text(json.dumps(payload), encoding='utf-8')
+          python3 - <<"PY"
+          import os, pathlib, re
+          log = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "gradle-ci.log"
+          if not log.is_file():
+              raise SystemExit(0)
+          patterns = [
+              re.compile(r"^.*?/nuvem-pessoal/(android/[^: ]+\\.(?:java|kt)):(\\d+): error: (.*)$"),
+              re.compile(r"^e: (android/[^: ]+\\.kt):(\\d+):(\\d+): (.*)$"),
+          ]
+          redact = [
+              (re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)\\S+"), r"\\1[REDACTED]"),
+              (re.compile(r"(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\\s*[=:]\\s*)\\S+"), r"\\1[REDACTED]"),
+              (re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
+              (re.compile(r"AIza[0-9A-Za-z_-]{30,}"), "[REDACTED]"),
+              (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED]"),
+              (re.compile(r"([?&](?:token|key|password|client_secret)=)[^&\\s]+", re.I), r"\\1[REDACTED]"),
+              (re.compile(r"(https?://)[^/@\\s]+:[^/@\\s]+@"), r"\\1[REDACTED]@"),
+          ]
+          seen = set()
+          for raw in log.read_text(errors="replace").splitlines():
+              match = next((m for rx in patterns if (m := rx.match(raw))), None)
+              if not match:
+                  continue
+              if len(match.groups()) == 3:
+                  path, line, message = match.groups()
+              else:
+                  path, line, _column, message = match.groups()
+              for rx, replacement in redact:
+                  message = rx.sub(replacement, message)
+              message = message.replace("%", "%25").replace("\\r", "%0D").replace("\\n", "%0A").replace("::", "%3A%3A")
+              key = (path, line, message)
+              if key in seen:
+                  continue
+              seen.add(key)
+              print(f"::error file={path},line={line},title=Android compilation::{message[:400]}")
+              if len(seen) >= 30:
+                  break
           PY
-          curl --fail --silent --show-error --request POST \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            --header "Content-Type: application/json" \
-            "https://api.github.com/repos/$REPOSITORY/check-runs" \
-            --data-binary "@$RUNNER_TEMP/check-run.json" > "$RUNNER_TEMP/check-run-response.json"
 
-      - name: Fail the job if any build/verification step failed or was skipped
+      - name: Write public build summary
         if: always()
         env:
-          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
-          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
-          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
-          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
+          BUILD: ${{ steps.gradle_build.outcome }}
+          BUILD_EXIT: ${{ steps.gradle_build.outputs.exit_code }}
+          VERIFY: ${{ steps.verify_apk.outcome }}
+          SHA: ${{ github.sha }}
         run: |
-          if [[ "$SDK_OUTCOME" != "success" || "$ICON_OUTCOME" != "success" || "$GRADLE_OUTCOME" != "success" || "$VERIFY_OUTCOME" != "success" ]]; then
-            echo "Android setup, tests/build, or APK signature verification did not pass. See the sanitized job summary."
+          {
+            echo "## Android CI result"
+            echo "- Commit: \\`${SHA:0:12}\\`"
+            echo "- Unit tests + debug build: **$BUILD** (exit \\`${BUILD_EXIT:-not-run}\\`)"
+            echo "- Local APK signature verification: **$VERIFY**"
+            echo "- APK is not uploaded or published."
+            echo "- OAuth/Drive behavior and physical-device installation are not tested."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if tests, build, or signature verification failed
+        if: always()
+        env:
+          BUILD: ${{ steps.gradle_build.outcome }}
+          VERIFY: ${{ steps.verify_apk.outcome }}
+        run: |
+          if [[ "$BUILD" != "success" || "$VERIFY" != "success" ]]; then
+            echo "Android unit tests/build or local APK signature verification did not pass. See sanitized annotations and summary."
             exit 1
           fi
