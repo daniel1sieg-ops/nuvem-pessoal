@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   build:
@@ -111,6 +112,7 @@ jobs:
           GRADLE_EXIT: ${{ steps.gradle_build.outputs.exit_code }}
           VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
           HEAD_SHA: ${{ github.sha }}
+          SUMMARY_FILE: ${{ runner.temp }}/public-ci-summary.md
         run: |
           python3 - <<'PY'
           import html, os, pathlib, re
@@ -169,9 +171,52 @@ jobs:
                   lines.append('No allowlisted diagnostics found in captured setup/build output.')
           elif sdk != 'success' or icon != 'success' or build != 'success':
               lines += ['', 'The job stopped before a captured setup/build log was available.']
+          content = '\n'.join(lines) + '\n'
           with summary.open('a', encoding='utf-8') as out:
-              out.write('\n'.join(lines) + '\n')
+              out.write(content)
+          pathlib.Path(os.environ['SUMMARY_FILE']).write_text(content, encoding='utf-8')
           PY
+
+      - name: Publish sanitized diagnostics as a public check
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY_FILE: ${{ runner.temp }}/public-ci-summary.md
+          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
+          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
+          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
+          HEAD_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          statuses = [os.environ.get(name, 'unknown') for name in ('SDK_OUTCOME', 'ICON_OUTCOME', 'GRADLE_OUTCOME', 'VERIFY_OUTCOME')]
+          passed = all(status == 'success' for status in statuses)
+          summary_path = pathlib.Path(os.environ['SUMMARY_FILE'])
+          summary = summary_path.read_text(encoding='utf-8') if summary_path.is_file() else 'Sanitized CI summary was unavailable.'
+          payload = {
+              'name': 'Android CI sanitized diagnostics',
+              'head_sha': os.environ['HEAD_SHA'],
+              'status': 'completed',
+              'conclusion': 'success' if passed else 'failure',
+              'completed_at': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+              'output': {
+                  'title': 'Android build and tests passed' if passed else 'Android build or tests failed',
+                  'summary': summary[:60000],
+              },
+          }
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'check-run.json').write_text(json.dumps(payload), encoding='utf-8')
+          PY
+          curl --fail --silent --show-error --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            "https://api.github.com/repos/$REPOSITORY/check-runs" \
+            --data-binary "@$RUNNER_TEMP/check-run.json" > "$RUNNER_TEMP/check-run-response.json"
 
       - name: Fail the job if any build/verification step failed or was skipped
         if: always()
