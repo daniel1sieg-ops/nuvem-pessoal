@@ -3,7 +3,12 @@ import org.json.JSONArray; import org.json.JSONObject; import java.io.*; import 
 import java.net.URL; import java.net.URLEncoder; import java.nio.charset.StandardCharsets;
 final class DriveApiException extends IOException {
         final int code;
-        DriveApiException(int code) { super("Drive HTTP " + code); this.code = code; }
+        final String reason;
+        DriveApiException(int code, String reason) {
+            super("Drive HTTP " + code);
+            this.code = code;
+            this.reason = reason == null ? "" : reason;
+        }
 }
 final class DriveApiClient {
     private static final int HTTP_TIMEOUT_MS=30_000;
@@ -57,7 +62,13 @@ final class DriveApiClient {
                 write(out, "\r\n--" + boundary + "--");
             }
             int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) throw new DriveApiException(code);
+            if (code < 200 || code >= 300) {
+                InputStream error = connection.getErrorStream();
+                String text;
+                try { text = error == null ? "" : readAll(error); }
+                finally { connection.disconnect(); }
+                throw new DriveApiException(code, extractReason(text));
+            }
             try (InputStream body = connection.getInputStream()) { drain(body); }
             finally { connection.disconnect(); }
         }
@@ -80,8 +91,19 @@ final class DriveApiClient {
             InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
             String text = stream == null ? "{}" : readAll(stream);
             connection.disconnect();
-            if (code < 200 || code >= 300) throw new DriveApiException(code);
+            if (code < 200 || code >= 300) throw new DriveApiException(code, extractReason(text));
             return new JSONObject(text);
+        }
+
+        private static String extractReason(String text) {
+            try {
+                JSONObject error = new JSONObject(text).optJSONObject("error");
+                if (error == null) return "";
+                JSONArray errors = error.optJSONArray("errors");
+                if (errors != null && errors.length() > 0)
+                    return errors.optJSONObject(0) == null ? "" : errors.optJSONObject(0).optString("reason", "");
+                return error.optString("status", "");
+            } catch (Exception ignored) { return ""; }
         }
 
         private static String enc(String value) throws Exception {
