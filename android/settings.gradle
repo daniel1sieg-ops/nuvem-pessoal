@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NuvemLauncher"
-include " :app"
+include ":app"
