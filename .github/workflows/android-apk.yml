@@ -1,4 +1,4 @@
-name: Android launcher APK
+name: Android photo backup APK (isolated branch)
 
 on:
   push:
@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Build and verify signed APK
+    name: Build, test, and upload APK artifact
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -41,7 +41,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Use the existing website app icon
+      - name: Use the current website app icon
         run: |
           set -euo pipefail
           mkdir -p android/app/src/main/res/drawable-nodpi
@@ -50,58 +50,27 @@ jobs:
             --output android/app/src/main/res/drawable-nodpi/ic_launcher.png
           test -s android/app/src/main/res/drawable-nodpi/ic_launcher.png
 
-      - name: Generate temporary private signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          key_path="$RUNNER_TEMP/nuvem-launcher-release.jks"
-          key_password="$(openssl rand -hex 24)"
-          keytool -genkeypair -v \
-            -keystore "$key_path" \
-            -storepass "$key_password" \
-            -keypass "$key_password" \
-            -alias nuvem-launcher \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Nuvem Launcher, OU=Android, O=Nuvem, L=NA, ST=NA, C=BR"
-          {
-            echo "KEYSTORE_PATH=$key_path"
-            echo "KEYSTORE_PASSWORD=$key_password"
-          } >> "$GITHUB_ENV"
-
-      - name: Assemble signed release APK
+      - name: Run unit tests and build debug APK
         working-directory: android
-        run: gradle --no-daemon --stacktrace assembleRelease
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
-      - name: Verify APK signature and checksum
+      - name: Verify APK and calculate checksum
         shell: bash
         run: |
           set -euo pipefail
-          apk="android/app/build/outputs/apk/release/app-release.apk"
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$signer"
           "$signer" verify --verbose --print-certs "$apk"
-          sha256sum "$apk" | tee android/app/build/outputs/apk/release/SHA256SUMS.txt
+          sha256sum "$apk" | tee android/app/build/outputs/apk/debug/SHA256SUMS.txt
 
-      - name: Upload APK artifact
+      - name: Upload APK as a temporary build artifact (no release)
         uses: actions/upload-artifact@v4
         with:
-          name: nuvem-launcher-android-apk
+          name: nuvem-camera-backup-debug-apk
           path: |
-            android/app/build/outputs/apk/release/app-release.apk
-            android/app/build/outputs/apk/release/SHA256SUMS.txt
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish APK as a public GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          apk="android/app/build/outputs/apk/release/app-release.apk"
-          checksums="android/app/build/outputs/apk/release/SHA256SUMS.txt"
-          tag="android-apk-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" "$apk" "$checksums" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Nuvem Launcher Android APK (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Signed Android launcher APK built from the isolated android-apk branch. The signing key is generated temporarily for this build and is not retained; this APK is not suitable for seamless in-place upgrades from a different build."

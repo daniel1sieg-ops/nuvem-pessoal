@@ -14,19 +14,11 @@ android {
         versionName "1.0"
     }
 
-    signingConfigs {
-        release {
-            storeFile file(System.getenv("KEYSTORE_PATH"))
-            storePassword System.getenv("KEYSTORE_PASSWORD")
-            keyAlias "nuvem-launcher"
-            keyPassword System.getenv("KEYSTORE_PASSWORD")
-        }
-    }
+}
 
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled false
-        }
-    }
+
+dependencies {
+    implementation "androidx.work:work-runtime:2.10.0"
+    implementation "com.google.android.gms:play-services-auth:22.0.0"
+    testImplementation "junit:junit:4.13.2"
 }
