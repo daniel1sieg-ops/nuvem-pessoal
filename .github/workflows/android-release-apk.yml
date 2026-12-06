@@ -1,0 +1,118 @@
+name: Android unsigned release APK (isolated branch)
+
+on:
+  push:
+    branches: [android-apk]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-release-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-release:
+    name: Test debug build and upload unsigned release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out isolated Android branch
+        uses: actions/checkout@v5
+
+      - name: Install Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android 35 platform and build tools
+        shell: bash
+        run: |
+          set +e
+          set +o pipefail
+          yes | sdkmanager --licenses > "$RUNNER_TEMP/sdk-licenses.log" 2>&1
+          result=$?
+          set -o pipefail
+          if [[ "$result" -ne 0 ]]; then exit "$result"; fi
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Add existing website app icon
+        shell: bash
+        run: |
+          mkdir -p android/app/src/main/res/drawable-nodpi
+          curl --fail --location --retry 3 --silent --show-error https://daniel1sieg-ops.github.io/nuvem-pessoal/icone-512.png --output android/app/src/main/res/drawable-nodpi/ic_launcher.png
+          test -s android/app/src/main/res/drawable-nodpi/ic_launcher.png
+
+      - name: Run unit tests and assemble debug APK
+        id: debug_build
+        working-directory: android
+        shell: bash
+        run: gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
+
+      - name: Verify local debug APK signature
+        id: verify_debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$signer"
+          "$signer" verify --verbose "$apk"
+
+      - name: Build unsigned release APK and calculate SHA-256
+        id: release
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > app-release-unsigned.apk.sha256)
+          digest="$(sha256sum "$apk" | cut -c1-64)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload GitHub Actions artifact
+        id: artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvem-pessoal-android-release-unsigned-${{ github.sha }}
+          path: |
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
+            android/app/build/outputs/apk/release/app-release-unsigned.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write build summary
+        if: always()
+        env:
+          DEBUG_TESTS: ${{ steps.debug_build.outcome }}
+          DEBUG_VERIFY: ${{ steps.verify_debug.outcome }}
+          RELEASE: ${{ steps.release.outcome }}
+          APK_SHA256: ${{ steps.release.outputs.sha256 }}
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          {
+            echo "## Android unsigned release APK"
+            echo "- Commit: $SHA"
+            echo "- Unit tests and debug build: ${DEBUG_TESTS:-not run}"
+            echo "- Debug APK signature verification: ${DEBUG_VERIFY:-not run}"
+            echo "- Unsigned release APK build: ${RELEASE:-not run}"
+            echo "- APK SHA-256: ${APK_SHA256:-unavailable}"
+            echo "- GitHub Actions artifact: [nuvem-pessoal-android-release-unsigned-$SHA](${ARTIFACT_URL:-https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID})"
+            echo "- Retention: 30 days; download requires signing in with access to this repository. No release is published."
+            echo "- No signing key or secret is used."
+          } >> "$GITHUB_STEP_SUMMARY"

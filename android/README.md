@@ -18,4 +18,6 @@ Para teste real, configure um cliente OAuth Android com package e SHA‑1 da cha
 
 ## Build e testes
 
-`.github/workflows/android-apk.yml` executa somente na branch `android-apk` (ou por execução manual), roda `testDebugUnitTest`, monta `assembleDebug` e verifica localmente a assinatura. **Não envia APK para artifacts nem publica release.** Em falha, o resumo público do job mostra somente linhas diagnósticas selecionadas e higienizadas; logs completos podem continuar indisponíveis. Um build verde não demonstra OAuth funcional nem substitui teste em dispositivo Android. A branch `main` não é modificada.
+`.github/workflows/android-apk.yml` continua executando `testDebugUnitTest`, montando `assembleDebug` e verificando a assinatura debug localmente. `.github/workflows/android-release-apk.yml` repete esses testes como pré-requisito, monta `assembleRelease` **sem assinar** e guarda o `app-release-unsigned.apk` e seu SHA-256 como artifact do GitHub Actions por 30 dias. O download exige login no GitHub e acesso ao repositório; não há APK commitado, segredo/chave de assinatura usado, nem release publicado. A branch `main` não é modificada.
+
+Um build verde não demonstra OAuth funcional nem substitui teste em dispositivo Android. O APK release é unsigned e precisa ser assinado localmente antes da instalação.
