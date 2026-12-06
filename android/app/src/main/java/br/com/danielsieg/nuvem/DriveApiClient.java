@@ -48,10 +48,7 @@ final class DriveApiClient {
             connection.setChunkedStreamingMode(64 * 1024);
             connection.setRequestProperty("Authorization", "Bearer " + token);
             connection.setRequestProperty("Content-Type", "multipart/related; boundary=" + boundary);
-            JSONObject metadata = new JSONObject();
-            metadata.put("name", name);
-            metadata.put("mimeType", mime);
-            metadata.put("parents", new JSONArray().put(folderId));
+            JSONObject metadata = buildUploadMetadata(name, mime, folderId);
             try (OutputStream out = connection.getOutputStream()) {
                 write(out, "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
                 out.write(metadata.toString().getBytes(StandardCharsets.UTF_8));
@@ -71,6 +68,15 @@ final class DriveApiClient {
             }
             try (InputStream body = connection.getInputStream()) { drain(body); }
             finally { connection.disconnect(); }
+        }
+
+        static JSONObject buildUploadMetadata(String name, String mime, String folderId) throws Exception {
+            JSONObject metadata = new JSONObject();
+            metadata.put("name", name);
+            metadata.put("mimeType", mime);
+            metadata.put("parents", new JSONArray().put(folderId));
+            metadata.put("appProperties", new JSONObject().put("daniel_nuvem_app", "true"));
+            return metadata;
         }
 
         private JSONObject requestJson(String method, String urlText, JSONObject body) throws Exception {
