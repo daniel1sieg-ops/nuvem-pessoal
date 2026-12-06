@@ -142,7 +142,7 @@ jobs:
               sources += [('Gradle build/tests', temp / 'gradle-ci.log')]
           if sources:
               lines += ['', '### Selected diagnostics (allowlisted and redacted)']
-              pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?|(?:Warning|Error): .*|curl: .*|Could not .*|Failed to .*|Exception in thread .*|\[.*\] (?:Failed|Error|Warning): .*)')
+              pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?|(?:Warning|Error): .*|Manifest merger .*|(?:ERROR|AAPT): .*|.*AndroidManifest\.xml:\d+:.*|.*uses-sdk.*|.*minSdkVersion.*|.*android:exported.*|.*attribute .* (?:also present|required).*|.*No matching client found.*|curl: .*|Could not .*|Failed to .*|Exception in thread .*|\[.*\] (?:Failed|Error|Warning): .*)')
               redact = [
                   (re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+'), r'\1[REDACTED]'),
                   (re.compile(r'(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+'), r'\1[REDACTED]'),
