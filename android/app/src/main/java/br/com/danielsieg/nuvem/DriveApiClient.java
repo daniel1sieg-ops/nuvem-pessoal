@@ -12,7 +12,7 @@ final class DriveApiClient {
         DriveApiClient(String token) { this.token = token; }
 
         String findOrCreateFolder() throws Exception {
-            String q = "name='Nuvem - Fotos da camera' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+            String q = "name=\u0027Nuvem - Fotos da camera\u0027 and mimeType=\u0027application/vnd.google-apps.folder\u0027 and trashed=false";
             JSONObject found = requestJson("GET", "https://www.googleapis.com/drive/v3/files?q="
                     + enc(q) + "&pageSize=1&fields=files(id)", null);
             JSONArray files = found.optJSONArray("files");
@@ -25,7 +25,7 @@ final class DriveApiClient {
         }
 
         boolean exists(String name, String folderId) throws Exception {
-            String q = "name='" + name + "' and '" + folderId + "' in parents and trashed=false";
+            String q = "name=\u0027" + name + "\u0027 and \u0027" + folderId + "\u0027 in parents and trashed=false";
             JSONObject result = requestJson("GET", "https://www.googleapis.com/drive/v3/files?q="
                     + enc(q) + "&pageSize=1&fields=files(id)", null);
             JSONArray files = result.optJSONArray("files");
@@ -48,13 +48,13 @@ final class DriveApiClient {
             metadata.put("mimeType", mime);
             metadata.put("parents", new JSONArray().put(folderId));
             try (OutputStream out = connection.getOutputStream()) {
-                write(out, "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
+                write(out, "--" + boundary + "\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n");
                 out.write(metadata.toString().getBytes(StandardCharsets.UTF_8));
-                write(out, "\r\n--" + boundary + "\r\nContent-Type: " + mime + "\r\n\r\n");
+                write(out, "\\r\\n--" + boundary + "\\r\\nContent-Type: " + mime + "\\r\\n\\r\\n");
                 byte[] buffer = new byte[64 * 1024];
                 int n;
                 while ((n = source.read(buffer)) != -1) out.write(buffer, 0, n);
-                write(out, "\r\n--" + boundary + "--");
+                write(out, "\\r\\n--" + boundary + "--");
             }
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300) throw new DriveApiException(code);
@@ -103,4 +103,3 @@ final class DriveApiClient {
             while (input.read(buffer) != -1) { }
         }
     }
-}
