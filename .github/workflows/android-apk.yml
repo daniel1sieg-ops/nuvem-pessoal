@@ -105,15 +105,24 @@ jobs:
           import os, pathlib, re
           log = pathlib.Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "gradle-ci.log"
           if not log.is_file(): raise SystemExit(0)
-          patterns = [re.compile(r"^.*?/nuvem-pessoal/(android/[^: ]+\\.(?:java|kt)):(\\d+): error: (.*)$"), re.compile(r"^e: (android/[^: ]+\\.kt):(\\d+):(\\d+): (.*)$")]
-          redactions = [(re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)\\S+"), r"\\1[REDACTED]"), (re.compile(r"(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\\s*[=:]\\s*)\\S+"), r"\\1[REDACTED]"), (re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}"), "[REDACTED]"), (re.compile(r"([?&](?:token|key|password|client_secret)=)[^&\\s]+", re.I), r"\\1[REDACTED]")]
+          patterns = [
+              re.compile(r"^.*?/nuvem-pessoal/(android/[^: ]+[.](?:java|kt)):([0-9]+): error: (.*)$"),
+              re.compile(r"^e: (android/[^: ]+[.]kt):([0-9]+):[0-9]+: (.*)$"),
+          ]
+          redactions = [
+              (re.compile(r"(?i)(authorization:\s*bearer\s+)\S+"), r"\1[REDACTED]"),
+              (re.compile(r"(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+"), r"\1[REDACTED]"),
+              (re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}"), "[REDACTED]"),
+              (re.compile(r"([?&](?:token|key|password|client_secret)=)[^&\s]+", re.I), r"\1[REDACTED]"),
+              (re.compile(r"(https?://)[^/@\s]+:[^/@\s]+@"), r"\1[REDACTED]@"),
+          ]
           seen = set()
           for raw in log.read_text(errors="replace").splitlines():
               match = next((m for rx in patterns if (m := rx.match(raw))), None)
               if not match: continue
               path, line, message = match.group(1), match.group(2), match.group(3) if len(match.groups()) == 3 else match.group(4)
               for rx, replacement in redactions: message = rx.sub(replacement, message)
-              message = message.replace("%", "%25").replace("\\r", "%0D").replace("\\n", "%0A").replace("::", "%3A%3A")
+              message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace("::", "%3A%3A")
               if (path, line, message) in seen: continue
               seen.add((path, line, message))
               print(f"::error file={path},line={line},title=Android compilation::{message[:400]}")
