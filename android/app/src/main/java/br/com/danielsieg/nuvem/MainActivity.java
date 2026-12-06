@@ -11,7 +11,7 @@ import android.view.Gravity;
 import android.widget.*;
 import androidx.work.*;
 import com.google.android.gms.auth.api.identity.*;
-import com.google.android.gms.auth.api.scope.Scope;
+import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.common.api.ApiException;
 import java.text.DateFormat;
 import java.util.*;
