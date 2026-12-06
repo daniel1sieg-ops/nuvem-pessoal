@@ -1,4 +1,4 @@
-name: Android photo backup APK (isolated branch)
+name: Android photo backup build (isolated branch)
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build, test, and upload APK artifact
+    name: Test and verify Android debug build
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -38,10 +38,11 @@ jobs:
 
       - name: Install Android 35 platform and build tools
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Use the current website app icon
+      - name: Add the existing website app icon to build resources
         run: |
           set -euo pipefail
           mkdir -p android/app/src/main/res/drawable-nodpi
@@ -50,27 +51,92 @@ jobs:
             --output android/app/src/main/res/drawable-nodpi/ic_launcher.png
           test -s android/app/src/main/res/drawable-nodpi/ic_launcher.png
 
-      - name: Run unit tests and build debug APK
+      - name: Run unit tests and assemble debug APK (no upload)
+        id: gradle_build
+        continue-on-error: true
         working-directory: android
-        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --console=plain testDebugUnitTest assembleDebug > "$RUNNER_TEMP/gradle-ci.log" 2>&1
+          result=$?
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
 
-      - name: Verify APK and calculate checksum
+      - name: Verify local debug APK signature (not published)
+        id: verify_apk
+        if: steps.gradle_build.outcome == 'success'
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
-          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$apk"
           signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$signer"
-          "$signer" verify --verbose --print-certs "$apk"
-          sha256sum "$apk" | tee android/app/build/outputs/apk/debug/SHA256SUMS.txt
+          "$signer" verify --verbose "$apk"
 
-      - name: Upload APK as a temporary build artifact (no release)
-        uses: actions/upload-artifact@v4
-        with:
-          name: nuvem-camera-backup-debug-apk
-          path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/debug/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 14
+      - name: Write redacted public job summary
+        if: always()
+        env:
+          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
+          GRADLE_EXIT: ${{ steps.gradle_build.outputs.exit_code }}
+          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import html, os, pathlib, re
+          summary = pathlib.Path(os.environ['GITHUB_STEP_SUMMARY'])
+          build = os.environ.get('GRADLE_OUTCOME', 'unknown')
+          verify = os.environ.get('VERIFY_OUTCOME', 'unknown')
+          exit_code = os.environ.get('GRADLE_EXIT', 'not-run')
+          sha = os.environ.get('HEAD_SHA', '')[:12]
+          lines = [
+              '## Android CI result',
+              '',
+              f'- Commit: `{sha}`',
+              f'- Unit tests + debug build: **{build}** (exit `{exit_code}`)',
+              f'- Local APK signature verification: **{verify}**',
+              '- APK files are not uploaded or published by this workflow.',
+              '- OAuth/Google Drive behavior and installation on a physical Android device are not tested here.',
+          ]
+          log = pathlib.Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'gradle-ci.log'
+          if build == 'failure':
+              lines += ['', '### Selected build diagnostics (redacted)']
+              if log.is_file():
+                  pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?)')
+                  redact = [
+                      (re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+'), r'\1[REDACTED]'),
+                      (re.compile(r'(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+'), r'\1[REDACTED]'),
+                      (re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'), '[REDACTED]'),
+                      (re.compile(r'AIza[0-9A-Za-z_-]{30,}'), '[REDACTED]'),
+                      (re.compile(r'AKIA[0-9A-Z]{16}'), '[REDACTED]'),
+                      (re.compile(r'([?&](?:token|key|password|client_secret)=)[^&\s]+', re.I), r'\1[REDACTED]'),
+                      (re.compile(r'(https?://)[^/@\s]+:[^/@\s]+@'), r'\1[REDACTED]@'),
+                  ]
+                  selected = []
+                  for raw in log.read_text(errors='replace').splitlines():
+                      if pattern.search(raw):
+                          item = raw[:500]
+                          for rx, replacement in redact:
+                              item = rx.sub(replacement, item)
+                          selected.append(item)
+                          if len(selected) >= 30:
+                              break
+                  lines += [f'<pre>{html.escape(line)}</pre>' for line in selected] or ['No allowlisted Gradle diagnostics found; details remain in the normal CI job log.']
+              else:
+                  lines.append('Gradle did not produce a log; setup may have failed before the build step.')
+          with summary.open('a', encoding='utf-8') as out:
+              out.write('\n'.join(lines) + '\n')
+          PY
+
+      - name: Fail the job if any build/verification step failed or was skipped
+        if: always()
+        env:
+          GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
+        run: |
+          if [[ "$GRADLE_OUTCOME" != "success" || "$VERIFY_OUTCOME" != "success" ]]; then
+            echo "Android build/test or APK signature verification did not pass. See the sanitized job summary."
+            exit 1
+          fi

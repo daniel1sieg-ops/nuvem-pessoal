@@ -1,25 +1,21 @@
 # Nuvem Android — backup de fotos da câmera
 
-A branch `android-apk` contém agora um app Android nativo (sem WebView para OAuth) para enviar, mediante opt-in, somente fotos novas em `DCIM/Camera/` para a pasta `Nuvem - Fotos da camera` no Drive do usuário. Não inclui mídia antiga, vídeos, screenshots ou outras pastas por padrão.
+A branch `android-apk` contém um app Android nativo (sem WebView para OAuth) para enviar, mediante opt-in, somente fotos novas em `DCIM/Camera/` para a pasta `Nuvem - Fotos da camera` no Drive do usuário. Não inclui mídia antiga, vídeos, screenshots ou outras pastas por padrão.
 
-## Fluxo e privacidade
+## Privacidade e escopo
 
-- O app solicita `READ_MEDIA_IMAGES` (Android 13+) ou `READ_EXTERNAL_STORAGE` (Android 6–12). Android 14+ também declara acesso a fotos selecionadas, mas o backup exige a permissão de imagens completa; acesso parcial não é tratado como backup completo.
-- A data de ativação é registrada somente depois da permissão e autorização. O scanner filtra pela pasta Camera, data de adição e data de captura, ignorando mídias antigas/importadas.
-- O escopo Drive usado é `drive.file`; as fotos originais são enviadas sem alterar metadados EXIF (que podem conter localização), com nomes determinísticos e verificação prévia no Drive para evitar duplicatas após uma resposta de rede ambígua.
-- WorkManager agenda um envio inicial e verificações a cada 6 horas. Por padrão requer rede não tarifada e o worker confirma Wi‑Fi; há opção de usar qualquer conexão. O sistema Android pode adiar trabalhos em segundo plano.
-- O usuário controla ativação, opção Wi‑Fi e sincronização manual, e vê o estado/última execução. Desativar cancela os trabalhos agendados. Nenhum token de acesso ou segredo OAuth é persistido pelo app: o Google Play Services fornece tokens curtos em memória e pode exigir reconexão. A autorização Google pode ser removida nas configurações da Conta Google.
+- O app pede `READ_MEDIA_IMAGES` (Android 13+) ou `READ_EXTERNAL_STORAGE` (Android 6–12); Android 14+ declara também acesso a fotos selecionadas, mas o backup exige permissão completa.
+- A ativação registra a data inicial após permissão e autorização. A seleção consulta `DCIM/Camera/` e filtra pela data de adição e, quando existente, pela data de captura; mídia antiga/importada deve ser ignorada.
+- As fotos originais são enviadas sem alterar metadados EXIF (que podem conter localização). O nome remoto é determinístico e há consulta prévia ao Drive para reduzir duplicações após resposta de rede ambígua.
+- WorkManager agenda um envio inicial e verificações a cada 6 horas. Por padrão requer rede não tarifada e o worker confirma Wi‑Fi; o Android pode adiar tarefas em segundo plano.
+- O app não persiste tokens OAuth; tokens de acesso temporários são obtidos via Google Play Services e ficam em memória.
 
-## OAuth e pré-requisitos de configuração
+## OAuth e pré-requisitos
 
-A implementação segue o caminho nativo recomendado pelo Google: `AuthorizationClient` (Google Play Services), com um cliente OAuth Android vinculado ao `applicationId` `br.com.danielsieg.nuvem` e ao SHA‑1 do certificado de assinatura. Não há client secret no código, workflow, artefato ou repositório.
+A implementação usa `AuthorizationClient` e o escopo `drive.file`, com cliente OAuth Android associado ao `applicationId` `br.com.danielsieg.nuvem` e ao SHA‑1 do certificado de assinatura. Não há segredo OAuth no código nem no workflow. **Ainda não há credencial Android registrada nem chave estável de distribuição configurada.** O build de CI usa a assinatura debug temporária do runner, cuja identidade muda; não cadastre esse certificado como identidade de distribuição.
 
-**Não há credencial Android registrada nem chave estável configurada neste branch.** O APK de CI é um debug APK assinado pelo debug keystore efêmero do runner; seu certificado muda e não deve ser cadastrado como se fosse uma identidade de distribuição estável. Para teste real, primeiro escolha e proteja uma chave estável e configure o cliente Android para o package acima e SHA‑1 daquela chave; se a chave mudar, o OAuth deixa de reconhecer o app.
+Para teste real, configure um cliente OAuth Android com package e SHA‑1 da chave estável que será usada. A integração Google e o fluxo completo devem ser testados em dispositivo Android após isso. Este protótipo usa a API nativa recomendada pelo Google; não implementa authorization-code + PKCE literal nem persiste refresh tokens. Se PKCE literal for requisito, é necessária uma arquitetura suportada e revisada antes de ativar.
 
-### Observação sobre PKCE / authorization code
+## Build e testes
 
-A solicitação mencionava authorization code + PKCE. Para Android, a documentação atual do Google recomenda `AuthorizationClient` com cliente Android (package + SHA‑1), que retorna token de acesso curto ao app; ela reserva auth code/refresh token para troca no backend e orienta não guardar refresh tokens no dispositivo. A documentação de OAuth nativo também marca custom URI schemes como não suportados para Android e loopback como descontinuado em clientes móveis. Por isso este protótipo **não finge** implementar um redirect PKCE móvel que o Google não recomenda; usa a API nativa do Google e não embute segredo. Se PKCE literal for requisito inegociável, será preciso desenhar e revisar uma arquitetura de backend/redirect suportada antes de ativar a sincronização.
-
-## Build
-
-`.github/workflows/android-apk.yml` executa somente na branch `android-apk` (ou manualmente), roda testes unitários e `assembleDebug`, verifica assinatura/checksum e salva um artifact temporário por 14 dias. Não publica GitHub Release, não altera `main` e não requer secrets para compilar. O artifact é para avaliação; não demonstra OAuth funcional sem a configuração acima e não garante atualização in-place com uma chave estável.
+`.github/workflows/android-apk.yml` executa somente na branch `android-apk` (ou por execução manual), roda `testDebugUnitTest`, monta `assembleDebug` e verifica localmente a assinatura. **Não envia APK para artifacts nem publica release.** Em falha, o resumo público do job mostra somente linhas diagnósticas selecionadas e higienizadas; logs completos podem continuar indisponíveis. Um build verde não demonstra OAuth funcional nem substitui teste em dispositivo Android. A branch `main` não é modificada.
