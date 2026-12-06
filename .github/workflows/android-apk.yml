@@ -89,7 +89,7 @@ jobs:
 
       - name: Verify local debug APK signature (not published)
         id: verify_apk
-        if: steps.gradle_build.outcome == 'success'
+        if: always()
         continue-on-error: true
         shell: bash
         run: |
