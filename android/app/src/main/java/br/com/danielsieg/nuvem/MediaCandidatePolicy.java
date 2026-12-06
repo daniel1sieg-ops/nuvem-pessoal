@@ -16,7 +16,12 @@ final class MediaCandidatePolicy {
     }
 
     static boolean isNewCapture(long dateAddedSeconds, long dateTakenMillis, long enabledAtMillis) {
-        if (dateAddedSeconds * 1000L < enabledAtMillis) return false;
-        return dateTakenMillis <= 0L || dateTakenMillis >= enabledAtMillis;
+        // DATE_ADDED is MediaStore's indexing time (seconds); DATE_TAKEN is EXIF and may be stale.
+        // Round the opt-in boundary down to seconds so a new row in the same second is not lost.
+        return dateAddedSeconds >= enabledAtMillis / 1000L;
+    }
+
+    static boolean shouldContinueBatch(int uploadedOrEligible, int limit, boolean nextPending) {
+        return uploadedOrEligible >= limit && nextPending;
     }
 }
