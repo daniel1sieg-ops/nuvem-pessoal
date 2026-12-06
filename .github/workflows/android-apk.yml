@@ -37,22 +37,44 @@ jobs:
           packages: "platform-tools"
 
       - name: Install Android 35 platform and build tools
+        id: install_sdk
+        continue-on-error: true
+        shell: bash
         run: |
-          set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          set +e
+          yes | sdkmanager --licenses > "$RUNNER_TEMP/sdk-licenses.log" 2>&1
+          license_result=$?
+          echo "licenses_exit_code=$license_result" >> "$GITHUB_OUTPUT"
+          if [[ "$license_result" -ne 0 ]]; then
+            exit "$license_result"
+          fi
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" > "$RUNNER_TEMP/sdk-install.log" 2>&1
+          result=$?
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
 
       - name: Add the existing website app icon to build resources
+        id: fetch_icon
+        if: steps.install_sdk.outcome == 'success'
+        continue-on-error: true
+        shell: bash
         run: |
-          set -euo pipefail
+          set +e
           mkdir -p android/app/src/main/res/drawable-nodpi
           curl --fail --location --retry 3 --silent --show-error \
             https://daniel1sieg-ops.github.io/nuvem-pessoal/icone-512.png \
-            --output android/app/src/main/res/drawable-nodpi/ic_launcher.png
-          test -s android/app/src/main/res/drawable-nodpi/ic_launcher.png
+            --output android/app/src/main/res/drawable-nodpi/ic_launcher.png > "$RUNNER_TEMP/icon-fetch.log" 2>&1
+          result=$?
+          if [[ "$result" -eq 0 ]] && [[ ! -s android/app/src/main/res/drawable-nodpi/ic_launcher.png ]]; then
+            echo "Expected app icon file is empty." >> "$RUNNER_TEMP/icon-fetch.log"
+            result=1
+          fi
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          exit "$result"
 
       - name: Run unit tests and assemble debug APK (no upload)
         id: gradle_build
+        if: steps.install_sdk.outcome == 'success' && steps.fetch_icon.outcome == 'success'
         continue-on-error: true
         working-directory: android
         shell: bash
@@ -79,6 +101,10 @@ jobs:
       - name: Write redacted public job summary
         if: always()
         env:
+          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
+          SDK_EXIT: ${{ steps.install_sdk.outputs.exit_code }}
+          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
+          ICON_EXIT: ${{ steps.fetch_icon.outputs.exit_code }}
           GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
           GRADLE_EXIT: ${{ steps.gradle_build.outputs.exit_code }}
           VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
@@ -86,46 +112,61 @@ jobs:
         run: |
           python3 - <<'PY'
           import html, os, pathlib, re
+          temp = pathlib.Path(os.environ.get('RUNNER_TEMP', '/tmp'))
           summary = pathlib.Path(os.environ['GITHUB_STEP_SUMMARY'])
+          sdk = os.environ.get('SDK_OUTCOME', 'unknown')
+          icon = os.environ.get('ICON_OUTCOME', 'unknown')
           build = os.environ.get('GRADLE_OUTCOME', 'unknown')
           verify = os.environ.get('VERIFY_OUTCOME', 'unknown')
-          exit_code = os.environ.get('GRADLE_EXIT', 'not-run')
           sha = os.environ.get('HEAD_SHA', '')[:12]
           lines = [
-              '## Android CI result',
-              '',
+              '## Android CI result', '',
               f'- Commit: `{sha}`',
-              f'- Unit tests + debug build: **{build}** (exit `{exit_code}`)',
+              f'- Android SDK install: **{sdk}** (exit `{os.environ.get("SDK_EXIT", "not-run")}`)',
+              f'- App icon fetch: **{icon}** (exit `{os.environ.get("ICON_EXIT", "not-run")}`)',
+              f'- Unit tests + debug build: **{build}** (exit `{os.environ.get("GRADLE_EXIT", "not-run")}`)',
               f'- Local APK signature verification: **{verify}**',
               '- APK files are not uploaded or published by this workflow.',
               '- OAuth/Google Drive behavior and installation on a physical Android device are not tested here.',
           ]
-          log = pathlib.Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'gradle-ci.log'
+          sources = []
+          if sdk == 'failure':
+              sources += [('SDK license acceptance', temp / 'sdk-licenses.log'), ('Android SDK installation', temp / 'sdk-install.log')]
+          if icon == 'failure':
+              sources += [('Website icon fetch', temp / 'icon-fetch.log')]
           if build == 'failure':
-              lines += ['', '### Selected build diagnostics (redacted)']
-              if log.is_file():
-                  pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?)')
-                  redact = [
-                      (re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+'), r'\1[REDACTED]'),
-                      (re.compile(r'(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+'), r'\1[REDACTED]'),
-                      (re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'), '[REDACTED]'),
-                      (re.compile(r'AIza[0-9A-Za-z_-]{30,}'), '[REDACTED]'),
-                      (re.compile(r'AKIA[0-9A-Z]{16}'), '[REDACTED]'),
-                      (re.compile(r'([?&](?:token|key|password|client_secret)=)[^&\s]+', re.I), r'\1[REDACTED]'),
-                      (re.compile(r'(https?://)[^/@\s]+:[^/@\s]+@'), r'\1[REDACTED]@'),
-                  ]
-                  selected = []
-                  for raw in log.read_text(errors='replace').splitlines():
+              sources += [('Gradle build/tests', temp / 'gradle-ci.log')]
+          if sources:
+              lines += ['', '### Selected diagnostics (allowlisted and redacted)']
+              pattern = re.compile(r'^(?:FAILURE:|\* What went wrong:|\* Try:|> Task .* FAILED|Execution failed for task|.*\.java:\d+: error:|\s*e: .*|\s*[A-Za-z_$][\w.$]*(?:Test)? > .* FAILED|\s*Caused by:.*(?:Exception|Error)|\s*(?:java|org|com)\.[\w.$]*(?:Exception|Error)(?::.*)?|(?:Warning|Error): .*|curl: .*|Could not .*|Failed to .*|Exception in thread .*|\[.*\] (?:Failed|Error|Warning): .*)')
+              redact = [
+                  (re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+'), r'\1[REDACTED]'),
+                  (re.compile(r'(?i)((?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|api[_ -]?key)\s*[=:]\s*)\S+'), r'\1[REDACTED]'),
+                  (re.compile(r'gh[pousr]_[A-Za-z0-9_]{20,}'), '[REDACTED]'),
+                  (re.compile(r'AIza[0-9A-Za-z_-]{30,}'), '[REDACTED]'),
+                  (re.compile(r'AKIA[0-9A-Z]{16}'), '[REDACTED]'),
+                  (re.compile(r'([?&](?:token|key|password|client_secret)=)[^&\s]+', re.I), r'\1[REDACTED]'),
+                  (re.compile(r'(https?://)[^/@\s]+:[^/@\s]+@'), r'\1[REDACTED]@'),
+              ]
+              count = 0
+              for label, path in sources:
+                  if not path.is_file():
+                      continue
+                  for raw in path.read_text(errors='replace').splitlines():
                       if pattern.search(raw):
                           item = raw[:500]
                           for rx, replacement in redact:
                               item = rx.sub(replacement, item)
-                          selected.append(item)
-                          if len(selected) >= 30:
+                          lines.append(f'<pre>{html.escape(label + ": " + item)}</pre>')
+                          count += 1
+                          if count >= 30:
                               break
-                  lines += [f'<pre>{html.escape(line)}</pre>' for line in selected] or ['No allowlisted Gradle diagnostics found; details remain in the normal CI job log.']
-              else:
-                  lines.append('Gradle did not produce a log; setup may have failed before the build step.')
+                  if count >= 30:
+                      break
+              if not count:
+                  lines.append('No allowlisted diagnostics found in captured setup/build output.')
+          elif sdk != 'success' or icon != 'success' or build != 'success':
+              lines += ['', 'The job stopped before a captured setup/build log was available.']
           with summary.open('a', encoding='utf-8') as out:
               out.write('\n'.join(lines) + '\n')
           PY
@@ -133,10 +174,12 @@ jobs:
       - name: Fail the job if any build/verification step failed or was skipped
         if: always()
         env:
+          SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
+          ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
           GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify_apk.outcome }}
         run: |
-          if [[ "$GRADLE_OUTCOME" != "success" || "$VERIFY_OUTCOME" != "success" ]]; then
-            echo "Android build/test or APK signature verification did not pass. See the sanitized job summary."
+          if [[ "$SDK_OUTCOME" != "success" || "$ICON_OUTCOME" != "success" || "$GRADLE_OUTCOME" != "success" || "$VERIFY_OUTCOME" != "success" ]]; then
+            echo "Android setup, tests/build, or APK signature verification did not pass. See the sanitized job summary."
             exit 1
           fi
