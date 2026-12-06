@@ -42,6 +42,7 @@ jobs:
         shell: bash
         run: |
           set +e
+          set +o pipefail
           yes | sdkmanager --licenses > "$RUNNER_TEMP/sdk-licenses.log" 2>&1
           license_result=$?
           echo "licenses_exit_code=$license_result" >> "$GITHUB_OUTPUT"
@@ -103,6 +104,7 @@ jobs:
         env:
           SDK_OUTCOME: ${{ steps.install_sdk.outcome }}
           SDK_EXIT: ${{ steps.install_sdk.outputs.exit_code }}
+          SDK_LICENSE_EXIT: ${{ steps.install_sdk.outputs.licenses_exit_code }}
           ICON_OUTCOME: ${{ steps.fetch_icon.outcome }}
           ICON_EXIT: ${{ steps.fetch_icon.outputs.exit_code }}
           GRADLE_OUTCOME: ${{ steps.gradle_build.outcome }}
@@ -122,7 +124,7 @@ jobs:
           lines = [
               '## Android CI result', '',
               f'- Commit: `{sha}`',
-              f'- Android SDK install: **{sdk}** (exit `{os.environ.get("SDK_EXIT", "not-run")}`)',
+              f'- Android SDK install: **{sdk}** (license exit `{os.environ.get("SDK_LICENSE_EXIT", "not-run")}`, package exit `{os.environ.get("SDK_EXIT", "not-run")}`)',
               f'- App icon fetch: **{icon}** (exit `{os.environ.get("ICON_EXIT", "not-run")}`)',
               f'- Unit tests + debug build: **{build}** (exit `{os.environ.get("GRADLE_EXIT", "not-run")}`)',
               f'- Local APK signature verification: **{verify}**',
