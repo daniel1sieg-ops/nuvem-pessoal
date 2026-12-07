@@ -85,6 +85,8 @@ jobs:
           echo "package=$package" >> "$GITHUB_OUTPUT"
           echo "sha1=$fingerprint" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Test APK certificate SHA-1::$fingerprint"
+          echo "::notice title=Test APK SHA-256::$sha256"
           cp "$apk" "$RUNNER_TEMP/nuvem-pessoal-test.apk"
           sha256sum "$RUNNER_TEMP/nuvem-pessoal-test.apk" > "$RUNNER_TEMP/nuvem-pessoal-test.apk.sha256"
           {
