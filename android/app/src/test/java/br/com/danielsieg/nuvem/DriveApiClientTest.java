@@ -7,7 +7,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class DriveApiClientTest {
-    @Test public void uploadMetadataMarksPhotosForTheWebGallery() throws Exception {
+    @Test public void uploadMetadataTargetsTheChosenDriveFolder() throws Exception {
         JSONObject metadata = DriveApiClient.buildUploadMetadata(
                 "nuvem_photo_1.jpg", "image/jpeg", "camera-backup-folder");
 
@@ -19,7 +19,7 @@ public class DriveApiClientTest {
         assertEquals("true", metadata.getJSONObject("appProperties").getString("daniel_nuvem_app"));
     }
 
-    @Test public void rejectsUnsafeOrNonImageMimeTypes() throws Exception {
+    @Test public void rejectsUnsafeMimeTypesButAllowsVideo() throws Exception {
         JSONObject metadata = DriveApiClient.buildUploadMetadata(
                 "nuvem_photo_2.jpg", "image/jpeg\r\nAuthorization: Bearer leaked", "camera-backup-folder");
         assertEquals("image/jpeg", metadata.getString("mimeType"));
@@ -27,6 +27,13 @@ public class DriveApiClientTest {
         JSONObject fallback = DriveApiClient.buildUploadMetadata(
                 "nuvem_photo_3.jpg", "application/octet-stream", "camera-backup-folder");
         assertEquals("image/jpeg", fallback.getString("mimeType"));
+
+        JSONObject video = DriveApiClient.buildUploadMetadata(
+                "nuvem_video_4.mp4", "video/mp4", "camera-backup-folder");
+        assertEquals("video/mp4", video.getString("mimeType"));
+        JSONObject unsafeVideo = DriveApiClient.buildUploadMetadata(
+                "nuvem_video_5.mp4", "video/mp4\r\nAuthorization: leaked", "camera-backup-folder");
+        assertEquals("video/mp4", unsafeVideo.getString("mimeType"));
     }
 
     @Test public void acceptsOnlyGoogleHttpsSessionUrls() throws Exception {
