@@ -18,4 +18,34 @@ public class DriveApiClientTest {
         assertEquals("camera-backup-folder", parents.getString(0));
         assertEquals("true", metadata.getJSONObject("appProperties").getString("daniel_nuvem_app"));
     }
+
+    @Test public void rejectsUnsafeOrNonImageMimeTypes() throws Exception {
+        JSONObject metadata = DriveApiClient.buildUploadMetadata(
+                "nuvem_photo_2.jpg", "image/jpeg\r\nAuthorization: Bearer leaked", "camera-backup-folder");
+        assertEquals("image/jpeg", metadata.getString("mimeType"));
+
+        JSONObject fallback = DriveApiClient.buildUploadMetadata(
+                "nuvem_photo_3.jpg", "application/octet-stream", "camera-backup-folder");
+        assertEquals("image/jpeg", fallback.getString("mimeType"));
+    }
+
+    @Test public void acceptsOnlyGoogleHttpsSessionUrls() throws Exception {
+        assertEquals("https://www.googleapis.com/upload/drive/v3/files?upload_id=abc",
+                DriveApiClient.validateUploadSessionUrl(
+                        "https://www.googleapis.com/upload/drive/v3/files?upload_id=abc"));
+        assertRejectedSessionUrl("http://www.googleapis.com/upload/drive/v3/files?upload_id=abc");
+        assertRejectedSessionUrl("https://www.googleapis.com.evil.test/upload?upload_id=abc");
+        assertRejectedSessionUrl("https://user@www.googleapis.com/upload?upload_id=abc");
+        assertRejectedSessionUrl("https://www.googleapis.com:444/upload?upload_id=abc");
+        assertRejectedSessionUrl("https://www.googleapis.com/upload?upload_id=abc#fragment");
+    }
+
+    private static void assertRejectedSessionUrl(String url) throws Exception {
+        try {
+            DriveApiClient.validateUploadSessionUrl(url);
+            throw new AssertionError("Unexpectedly accepted session URL: " + url);
+        } catch (java.io.IOException expected) {
+            // Expected: session endpoints are capability URLs and must remain on the trusted origin.
+        }
+    }
 }

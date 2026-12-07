@@ -11,7 +11,7 @@ final class DriveApiException extends IOException {
         }
 }
 final class DriveApiClient {
-    private static final int HTTP_TIMEOUT_MS=30_000;
+    private static final int HTTP_TIMEOUT_MS=60_000;
 
         private final String token;
         DriveApiClient(String token) { this.token = token; }
@@ -37,43 +37,90 @@ final class DriveApiClient {
             return files != null && files.length() > 0;
         }
 
-        void upload(InputStream source, String mime, String name, String folderId) throws Exception {
-            String boundary = "nuvem-" + Long.toHexString(System.nanoTime());
-            URL url = new URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id");
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(HTTP_TIMEOUT_MS);
-            connection.setReadTimeout(HTTP_TIMEOUT_MS);
-            connection.setDoOutput(true);
-            connection.setChunkedStreamingMode(64 * 1024);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
-            connection.setRequestProperty("Content-Type", "multipart/related; boundary=" + boundary);
-            JSONObject metadata = buildUploadMetadata(name, mime, folderId);
-            try (OutputStream out = connection.getOutputStream()) {
-                write(out, "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
-                out.write(metadata.toString().getBytes(StandardCharsets.UTF_8));
-                write(out, "\r\n--" + boundary + "\r\nContent-Type: " + mime + "\r\n\r\n");
-                byte[] buffer = new byte[64 * 1024];
-                int n;
-                while ((n = source.read(buffer)) != -1) out.write(buffer, 0, n);
-                write(out, "\r\n--" + boundary + "--");
+        void upload(InputStream source, long sizeBytes, String mime, String name, String folderId) throws Exception {
+            if (sizeBytes <= 0) throw new IOException("Photo size is unavailable.");
+            String safeMime = safeImageMime(mime);
+            JSONObject metadata = buildUploadMetadata(name, safeMime, folderId);
+            String sessionUrl = startResumableUpload(metadata, safeMime, sizeBytes);
+
+            HttpURLConnection connection = (HttpURLConnection) new URL(sessionUrl).openConnection();
+            try {
+                // A resumable session URL is a bearer capability; never follow redirects with photo bytes.
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("PUT");
+                connection.setConnectTimeout(HTTP_TIMEOUT_MS);
+                connection.setReadTimeout(HTTP_TIMEOUT_MS);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(sizeBytes);
+                connection.setRequestProperty("Content-Type", safeMime);
+                try (OutputStream out = connection.getOutputStream()) {
+                    byte[] buffer = new byte[64 * 1024];
+                    long sent = 0;
+                    int n;
+                    while ((n = source.read(buffer)) != -1) {
+                        out.write(buffer, 0, n);
+                        sent += n;
+                    }
+                    if (sent != sizeBytes) throw new IOException("Photo size changed during upload.");
+                }
+                int code = connection.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    InputStream error = connection.getErrorStream();
+                    String text = error == null ? "" : readAll(error);
+                    throw new DriveApiException(code, extractReason(text));
+                }
+                try (InputStream body = connection.getInputStream()) { drain(body); }
+            } finally {
+                connection.disconnect();
             }
-            int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) {
-                InputStream error = connection.getErrorStream();
-                String text;
-                try { text = error == null ? "" : readAll(error); }
-                finally { connection.disconnect(); }
-                throw new DriveApiException(code, extractReason(text));
+        }
+
+        private String startResumableUpload(JSONObject metadata, String mime, long sizeBytes) throws Exception {
+            HttpURLConnection connection = (HttpURLConnection) new URL(
+                    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id").openConnection();
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(HTTP_TIMEOUT_MS);
+                connection.setReadTimeout(HTTP_TIMEOUT_MS);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                connection.setRequestProperty("X-Upload-Content-Type", mime);
+                connection.setRequestProperty("X-Upload-Content-Length", Long.toString(sizeBytes));
+                byte[] body = metadata.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = connection.getOutputStream()) { out.write(body); }
+                int code = connection.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    InputStream error = connection.getErrorStream();
+                    String text = error == null ? "" : readAll(error);
+                    throw new DriveApiException(code, extractReason(text));
+                }
+                String location = connection.getHeaderField("Location");
+                if (location == null || location.isEmpty()) throw new IOException("Drive did not return an upload session.");
+                return validateUploadSessionUrl(location);
+            } finally {
+                connection.disconnect();
             }
-            try (InputStream body = connection.getInputStream()) { drain(body); }
-            finally { connection.disconnect(); }
+        }
+
+        static String validateUploadSessionUrl(String location) throws IOException {
+            if (location == null || location.isEmpty()) throw new IOException("Missing upload session URL.");
+            URL session = new URL(location);
+            if (!"https".equalsIgnoreCase(session.getProtocol())
+                    || !"www.googleapis.com".equalsIgnoreCase(session.getHost())
+                    || (session.getPort() != -1 && session.getPort() != 443)
+                    || session.getUserInfo() != null || session.getRef() != null) {
+                throw new IOException("Drive returned an unexpected upload session URL.");
+            }
+            return session.toExternalForm();
         }
 
         static JSONObject buildUploadMetadata(String name, String mime, String folderId) throws Exception {
             JSONObject metadata = new JSONObject();
             metadata.put("name", name);
-            metadata.put("mimeType", mime);
+            metadata.put("mimeType", safeImageMime(mime));
             metadata.put("parents", new JSONArray().put(folderId));
             metadata.put("appProperties", new JSONObject().put("daniel_nuvem_app", "true"));
             return metadata;
@@ -81,24 +128,32 @@ final class DriveApiClient {
 
         private JSONObject requestJson(String method, String urlText, JSONObject body) throws Exception {
             HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
-            connection.setRequestMethod(method);
-            connection.setConnectTimeout(HTTP_TIMEOUT_MS);
-            connection.setReadTimeout(HTTP_TIMEOUT_MS);
-            connection.setRequestProperty("Authorization", "Bearer " + token);
-            connection.setRequestProperty("Accept", "application/json");
-            if (body != null) {
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                try (OutputStream out = connection.getOutputStream()) {
-                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod(method);
+                connection.setConnectTimeout(HTTP_TIMEOUT_MS);
+                connection.setReadTimeout(HTTP_TIMEOUT_MS);
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                connection.setRequestProperty("Accept", "application/json");
+                if (body != null) {
+                    connection.setDoOutput(true);
+                    connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                    try (OutputStream out = connection.getOutputStream()) {
+                        out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    }
                 }
+                int code = connection.getResponseCode();
+                InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+                String text = stream == null ? "{}" : readAll(stream);
+                if (code < 200 || code >= 300) throw new DriveApiException(code, extractReason(text));
+                return new JSONObject(text);
+            } finally {
+                connection.disconnect();
             }
-            int code = connection.getResponseCode();
-            InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-            String text = stream == null ? "{}" : readAll(stream);
-            connection.disconnect();
-            if (code < 200 || code >= 300) throw new DriveApiException(code, extractReason(text));
-            return new JSONObject(text);
+        }
+
+        private static String safeImageMime(String mime) {
+            return mime != null && mime.matches("image/[A-Za-z0-9.+-]{1,40}") ? mime : "image/jpeg";
         }
 
         private static String extractReason(String text) {
