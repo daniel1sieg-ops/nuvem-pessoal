@@ -1,27 +1,29 @@
 package br.com.danielsieg.nuvem;
 
-import java.util.Locale;
-
-/** Pure policy shared by the MediaStore scanner and unit tests. */
+/** Pure ordering and bounded-work policy, shared with unit tests. */
 final class MediaCandidatePolicy {
     private MediaCandidatePolicy() {}
 
-    static boolean isCameraPath(String path) {
-        if (path == null) return false;
-        String normalized = path.replace('\\', '/').toLowerCase(Locale.ROOT);
-        return normalized.equals("dcim/camera/")
-                || normalized.startsWith("dcim/camera/")
-                || normalized.endsWith("/dcim/camera/")
-                || normalized.contains("/dcim/camera/");
+    static boolean comesAfter(long dateAdded, long id, long cursorDate, long cursorId) {
+        return dateAdded > cursorDate || (dateAdded == cursorDate && id > cursorId);
     }
 
-    static boolean isNewCapture(long dateAddedSeconds, long dateTakenMillis, long enabledAtMillis) {
-        // DATE_ADDED is MediaStore's indexing time (seconds); DATE_TAKEN is EXIF and may be stale.
-        // Round the opt-in boundary down to seconds so a new row in the same second is not lost.
-        return dateAddedSeconds >= enabledAtMillis / 1000L;
+    static boolean pageMayHaveMore(int count, int pageSize) { return count == pageSize; }
+
+    static boolean hasFullMediaAccess(boolean images, boolean videos) { return images && videos; }
+
+    static boolean shouldContinueBatch(int uploads, int limit, boolean moreRows) {
+        return uploads >= limit && moreRows;
     }
 
-    static boolean shouldContinueBatch(int uploadedOrEligible, int limit, boolean nextPending) {
-        return uploadedOrEligible >= limit && nextPending;
+    /** Divides a bounded batch fairly so each media collection gets a chance to progress. */
+    static int perTypeUploadBudget(int totalBudget, int typeCount) {
+        if (totalBudget <= 0 || typeCount <= 0) return 0;
+        return totalBudget / typeCount;
+    }
+
+    static String sourceIdentity(String mediaType, String collection, long id, long size,
+                                 long dateAdded, long revision) {
+        return mediaType + "|" + collection + "|" + id + "|" + size + "|" + dateAdded + "|" + revision;
     }
 }
