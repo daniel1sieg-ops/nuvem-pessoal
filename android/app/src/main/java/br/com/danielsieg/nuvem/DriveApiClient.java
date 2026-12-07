@@ -39,7 +39,7 @@ final class DriveApiClient {
 
         void upload(InputStream source, long sizeBytes, String mime, String name, String folderId) throws Exception {
             if (sizeBytes <= 0) throw new IOException("Photo size is unavailable.");
-            String safeMime = safeImageMime(mime);
+            String safeMime = safeMediaMime(mime);
             JSONObject metadata = buildUploadMetadata(name, safeMime, folderId);
             String sessionUrl = startResumableUpload(metadata, safeMime, sizeBytes);
 
@@ -120,7 +120,7 @@ final class DriveApiClient {
         static JSONObject buildUploadMetadata(String name, String mime, String folderId) throws Exception {
             JSONObject metadata = new JSONObject();
             metadata.put("name", name);
-            metadata.put("mimeType", safeImageMime(mime));
+            metadata.put("mimeType", safeMediaMime(mime));
             metadata.put("parents", new JSONArray().put(folderId));
             metadata.put("appProperties", new JSONObject().put("daniel_nuvem_app", "true"));
             return metadata;
@@ -152,8 +152,9 @@ final class DriveApiClient {
             }
         }
 
-        private static String safeImageMime(String mime) {
-            return mime != null && mime.matches("image/[A-Za-z0-9.+-]{1,40}") ? mime : "image/jpeg";
+        private static String safeMediaMime(String mime) {
+            return mime != null && mime.matches("(?:image|video)/[A-Za-z0-9.+-]{1,40}") ? mime
+                : (mime != null && mime.startsWith("video/") ? "video/mp4" : "image/jpeg");
         }
 
         private static String extractReason(String text) {
