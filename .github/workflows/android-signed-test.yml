@@ -75,12 +75,12 @@ jobs:
           "$signer" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signature-verification.txt"
           package="$($aapt dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
           test "$package" = "br.com.danielsieg.nuvem"
-          fingerprint="$(sed -n 's/.*certificate SHA-1 digest: //p' "$RUNNER_TEMP/signature-verification.txt" | head -n 1 | tr '[:lower:]' '[:upper:]')"
-          test -n "$fingerprint"
-          if ! [[ "$fingerprint" =~ ^([0-9A-F]{2}:){19}[0-9A-F]{2}$ ]]; then
-            echo "Expected one SHA-1 certificate fingerprint, got: $fingerprint" >&2
+          raw_fingerprint="$(sed -n 's/.*certificate SHA-1 digest: //p' "$RUNNER_TEMP/signature-verification.txt" | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if ! [[ "$raw_fingerprint" =~ ^[0-9A-F]{40}$ ]]; then
+            echo '::error::Could not find a valid SHA-1 signing certificate in apksigner output.'
             exit 1
           fi
+          fingerprint="$(echo "$raw_fingerprint" | sed 's/../&:/g; s/:$//')"
           sha256="$(sha256sum "$apk" | cut -d ' ' -f 1)"
           echo "package=$package" >> "$GITHUB_OUTPUT"
           echo "sha1=$fingerprint" >> "$GITHUB_OUTPUT"
