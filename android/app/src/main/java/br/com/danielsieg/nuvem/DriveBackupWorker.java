@@ -52,8 +52,9 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Periodic, idempotent Drive backup. OAuth tokens are memory-only and provided by Play Services. */
 public final class DriveBackupWorker extends Worker {
     private static final String DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-    private static final int MAX_PER_RUN = 20;
-    private static final int HTTP_TIMEOUT_MS = 30_000;
+    // Leave margin under WorkManager's 10-minute limit; each photo can need a
+    // Drive lookup, session creation, and transfer, each with a 60-second timeout.
+    private static final int MAX_PER_RUN = 2;
     private static final String CONTINUATION_WORK = "camera-photo-backup-continuation";
     // All WorkManager workers use the app process (no custom android:process is configured).
     // This lock closes the periodic-vs-manual check/upload race in that process.
@@ -131,7 +132,7 @@ public final class DriveBackupWorker extends Worker {
                 if (!drive.exists(remoteName, folderId)) {
                     try (InputStream source = resolver.openInputStream(photo.uri)) {
                         if (source == null) throw new IOException("Não foi possível ler uma foto da câmera.");
-                        drive.upload(source, photo.mimeType, remoteName, folderId);
+                        drive.upload(source, photo.sizeBytes, photo.mimeType, remoteName, folderId);
                     }
                 }
                 uploaded.add(photo.key);
@@ -174,7 +175,7 @@ public final class DriveBackupWorker extends Worker {
                 saveStatus(prefs, "A pasta de backup não foi encontrada (talvez removida); tentando recriá-la.", 0);
                 return Result.retry();
             }
-            if (e.code == 429 || e.code >= 500) {
+            if (DriveErrorPolicy.isRetryableHttpCode(e.code)) {
                 saveStatus(prefs, "Drive temporariamente indisponível; nova tentativa agendada.", 0);
                 return Result.retry();
             }
