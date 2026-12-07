@@ -5,9 +5,10 @@ A branch `android-apk` contém um app Android nativo (sem WebView para OAuth) pa
 ## Privacidade e escopo
 
 - O app pede `READ_MEDIA_IMAGES` (Android 13+) ou `READ_EXTERNAL_STORAGE` (Android 6–12); Android 14+ declara também acesso a fotos selecionadas, mas o backup exige permissão completa.
-- A ativação registra a data inicial após permissão e autorização. A seleção consulta `DCIM/Camera/` e filtra pela data de adição e, quando existente, pela data de captura; mídia antiga/importada deve ser ignorada.
+- A ativação registra a data inicial após permissão e autorização. A seleção consulta `DCIM/Camera/` e filtra pela data em que a mídia foi adicionada ao MediaStore. A data EXIF não é um critério confiável (pode estar ausente ou desatualizada); portanto fotos antigas importadas depois da ativação para essa pasta podem ser incluídas.
 - As fotos originais são enviadas sem alterar metadados EXIF (que podem conter localização). O nome remoto é determinístico e há consulta prévia ao Drive para reduzir duplicações após resposta de rede ambígua.
-- WorkManager agenda um envio inicial e verificações a cada 6 horas. Por padrão requer rede não tarifada e o worker confirma Wi‑Fi; o Android pode adiar tarefas em segundo plano.
+- O envio inicia uma sessão resumível do Drive, mas transfere cada foto em uma única requisição. Se a transferência for interrompida, a sessão não é persistida nem retomada por byte: o worker inicia outra e verifica o nome no Drive para evitar duplicação se a anterior tiver concluído.
+- WorkManager agenda um envio inicial e verificações horárias, em lotes de até 2 fotos para manter folga no limite de execução em segundo plano. Por padrão requer rede não tarifada e o worker confirma Wi‑Fi; o Android pode adiar tarefas em segundo plano.
 - O app não persiste tokens OAuth; tokens de acesso temporários são obtidos via Google Play Services e ficam em memória.
 
 ## OAuth e pré-requisitos
