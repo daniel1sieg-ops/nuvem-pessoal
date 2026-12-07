@@ -2,7 +2,7 @@ name: Android photo backup build (isolated branch)
 
 on:
   push:
-    branches: [android-apk]
+    branches: [android-apk, ci/android-test-20261207]
     paths:
       - "android/**"
       - ".github/workflows/android-apk.yml"
