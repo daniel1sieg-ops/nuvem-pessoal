@@ -13,6 +13,10 @@ final class BackupPrefs {
     static final String STATUS = "status";
     static final String LAST_RUN = "last_run_ms";
     static final String LAST_COUNT = "last_count";
+    static final String IMAGE_CURSOR_DATE = "image_cursor_date_added";
+    static final String IMAGE_CURSOR_ID = "image_cursor_id";
+    static final String VIDEO_CURSOR_DATE = "video_cursor_date_added";
+    static final String VIDEO_CURSOR_ID = "video_cursor_id";
 
     private BackupPrefs() {}
 
