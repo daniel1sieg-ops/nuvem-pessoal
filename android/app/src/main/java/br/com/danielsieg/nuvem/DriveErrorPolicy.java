@@ -17,6 +17,10 @@ final class DriveErrorPolicy {
                 || normalized.contains("dailylimit") || normalized.contains("sharingratelimit");
     }
 
+    static boolean isRetryableHttpCode(int code) {
+        return code == 308 || code == 408 || code == 429 || code >= 500;
+    }
+
     private static String normalize(String reason) {
         return reason == null ? "" : reason.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
     }

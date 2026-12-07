@@ -32,8 +32,8 @@ public class MediaCandidatePolicyTest {
     }
 
     @Test public void detectsMoreWorkAfterBatchLimit() {
-        assertTrue(MediaCandidatePolicy.shouldContinueBatch(20, 20, true));
-        assertFalse(MediaCandidatePolicy.shouldContinueBatch(20, 20, false));
-        assertFalse(MediaCandidatePolicy.shouldContinueBatch(19, 20, true));
+        assertTrue(MediaCandidatePolicy.shouldContinueBatch(2, 2, true));
+        assertFalse(MediaCandidatePolicy.shouldContinueBatch(2, 2, false));
+        assertFalse(MediaCandidatePolicy.shouldContinueBatch(1, 2, true));
     }
 }
